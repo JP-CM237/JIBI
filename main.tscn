@@ -8,65 +8,199 @@
 resource_name = "JIBI"
 script/source = "extends Node2D
 
-var speed = 300
-var direction = Vector2(1,0)
+# --- Existing Pet Variables ---
+var speed = 0
+var direction = Vector2(1, 0)
 var screen_size = Vector2()
 var window_size = Vector2(200, 200)
 var is_dragging = false
 var drag_offset = Vector2()
 
-var idle_timer = 0.0
-var is_idling = false
-func _on_area_input(viewport, event, _shape_idx):
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			is_dragging = true
-			var mouse_pos = Vector2(DisplayServer.mouse_get_position())
-			var win_pos = Vector2(DisplayServer.window_get_position())
-			drag_offset = mouse_pos - win_pos
-	else:
-		is_dragging = false
-func maybe_idle():
-	if randf() < 0.3:
-		is_idling = true
-		idle_timer = randf_range(1.0, 3.0)
-		var r = randi() % 3
-		if r == 0:
-			animated_sprite.play(\"Idle\")
-			speed = 0
+var is_sitting = true
+var current_move_anim = \"Walk right\"
+var current_move_speed = 100
+
+# --- App Time Tracking Variables ---
+var app_timers: Dictionary = {}
+var current_app: String = \"\"
+var track_timer: float = 0.0
+
+var thread: Thread
+var is_checking: bool = false
+var thread_mutex := Mutex.new()
+var latest_active_app: String = \"\"
+var latest_running_apps: Array = []
+
 @onready var animated_sprite = $AnimatedSprite2D
 @onready var area = $Area2D
+@onready var popup_menu = $PopupMenu
+@onready var time_label = $Label
+
 func _ready():
 	screen_size = Vector2(DisplayServer.screen_get_size())
-	animated_sprite.play(\"Walk right\")
-	area.input_event.connect(_on_area_input)
-func _physics_process(delta: float) -> void:
-	if is_dragging:
-		var mouse_pos = Vector2(DisplayServer.mouse_get_position())
-		var new_win_pos = mouse_pos - drag_offset
-		DisplayServer.window_set_position(Vector2i(new_win_pos))
-		return
 	
-	if is_idling:
-		idle_timer -= delta
-		if idle_timer <= 0:
-			is_idling = false
-			speed = 300
-			animated_sprite.play(\"Walk right\")
+	# Start in Sit / Idle state immediately on load
+	is_sitting = true
+	speed = 0
+	animated_sprite.play(\"Idle\")
+	
+	area.input_event.connect(_on_area_input)
+	
+	popup_menu.clear()
+	popup_menu.add_item(\"Sit\", 0)
+	popup_menu.add_item(\"Walk\", 1)
+	popup_menu.add_item(\"Run\", 2)
+	popup_menu.id_pressed.connect(_on_menu_pressed)
+	
+	area.mouse_entered.connect(func(): animated_sprite.scale = Vector2(1.3, 1.3))
+	area.mouse_exited.connect(func(): animated_sprite.scale = Vector2(1, 1))
+	
+	# Make label readable on both pure white and dark apps
+	var settings = LabelSettings.new()
+	settings.font_color = Color(0.92, 0.92, 0.92) # Soft bright grey
+	settings.outline_size = 4
+	settings.outline_color = Color(0.1, 0.1, 0.1, 0.95) # Dark charcoal outline
+	time_label.label_settings = settings
+	
+	thread = Thread.new()
+
+func _input(event: InputEvent) -> void:
+	# Stop dragging globally whenever the left mouse button is released anywhere
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		is_dragging = false
+
+func _physics_process(delta: float) -> void:
+	# 1. Tick every 1.0 second cleanly on the main thread
+	track_timer += delta
+	if track_timer >= 1.0:
+		var elapsed_secs = int(track_timer)
+		track_timer -= elapsed_secs
+		process_app_time(elapsed_secs)
+
+	# 2. Dragging & Movement Logic
+	if is_dragging:
+		# Failsafe: stop dragging immediately if left mouse button is no longer held down
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			is_dragging = false
+		else:
+			var mouse_pos = Vector2(DisplayServer.mouse_get_position())
+			var new_win_pos = mouse_pos - drag_offset
+			DisplayServer.window_set_position(Vector2i(new_win_pos))
+			return
+	
+	if is_sitting or popup_menu.visible:
 		return
+
 	var window_position = Vector2(DisplayServer.window_get_position())
 	window_position += direction * speed * delta
-	print(window_position)
 	window_position.x = clamp(window_position.x, 0, screen_size.x - window_size.x)
 	window_position.y = clamp(window_position.y, 0, screen_size.y - window_size.y)
 	DisplayServer.window_set_position(Vector2i(window_position))
+
 	if window_position.x <= 0 or window_position.x >= screen_size.x - window_size.x:
 		direction.x *= -1
 		animated_sprite.flip_h = !animated_sprite.flip_h
-		maybe_idle()
 	if window_position.y <= 0 or window_position.y >= screen_size.y - window_size.y:
 		direction.y *= -1
-		maybe_idle()
+
+func process_app_time(elapsed_secs: int):
+	thread_mutex.lock()
+	var active_app = latest_active_app
+	var running_apps = latest_running_apps.duplicate()
+	thread_mutex.unlock()
+	
+	# Remove timers for any apps that were closed
+	if running_apps.size() > 0:
+		for tracked_app in app_timers.keys():
+			if not tracked_app in running_apps:
+				app_timers.erase(tracked_app)
+	
+	# Ignore the pet's own executable (\"JIBI\" or \"Godot\") once another app is focused
+	var lower_name = active_app.to_lower()
+	if active_app != \"\" and not lower_name.contains(\"jibi\") and not lower_name.contains(\"godot\"):
+		current_app = active_app
+		app_timers[current_app] = app_timers.get(current_app, 0) + elapsed_secs
+	elif active_app != \"\" and current_app == \"\":
+		current_app = active_app
+		app_timers[current_app] = app_timers.get(current_app, 0) + elapsed_secs
+	
+	if current_app != \"\" and app_timers.has(current_app):
+		time_label.text = \"%s\\n%s\" % [current_app, format_time(app_timers[current_app])]
+	
+	# Start a background query if one isn't already running
+	if not is_checking:
+		if thread.is_started():
+			thread.wait_to_finish()
+		is_checking = true
+		thread.start(_fetch_windows_apps_thread)
+
+func _fetch_windows_apps_thread():
+	# Pure PowerShell using .NET UIAutomation (no Add-Type, no C# compilation, no quote issues)
+	var ps_raw = \"Add-Type -AssemblyName UIAutomationClient; $el = [System.Windows.Automation.AutomationElement]::FocusedElement; $pidVal = $el.Current.ProcessId; $a = (Get-Process -Id $pidVal -EA SilentlyContinue).ProcessName; $r = (Get-Process | Select-Object -ExpandProperty ProcessName -Unique) -join ','; Write-Output ($a + '|' + $r)\"
+	var encoded = Marshalls.raw_to_base64(ps_raw.to_utf16_buffer())
+	
+	var output = []
+	OS.execute(\"powershell.exe\", [\"-NoProfile\", \"-WindowStyle\", \"Hidden\", \"-EncodedCommand\", encoded], output)
+	
+	if output.size() > 0:
+		var line = str(output.front()).strip_edges()
+		var parts = line.split(\"|\")
+		if parts.size() == 2:
+			thread_mutex.lock()
+			latest_active_app = parts.get(0).strip_edges()
+			latest_running_apps = Array(parts.get(1).split(\",\"))
+			thread_mutex.unlock()
+	
+	call_deferred(\"_on_thread_finished\")
+
+func _on_thread_finished():
+	is_checking = false
+
+func format_time(total_seconds: int) -> String:
+	var hours = floori(total_seconds / 3600.0)
+	var minutes = floori(fmod(total_seconds, 3600.0) / 60.0)
+	var seconds = total_seconds % 60
+	if hours > 0:
+		return \"%dh %02dm %02ds\" % [hours, minutes, seconds]
+	else:
+		return \"%02dm %02ds\" % [minutes, seconds]
+
+func _exit_tree():
+	if thread and thread.is_started():
+		thread.wait_to_finish()
+
+# --- Input & Menu Functions ---
+func _on_area_input(_viewport, event, _shape_idx):
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				is_dragging = true
+				var mouse_pos = Vector2(DisplayServer.mouse_get_position())
+				var win_pos = Vector2(DisplayServer.window_get_position())
+				drag_offset = mouse_pos - win_pos
+			else:
+				is_dragging = false
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			var menu_pos = Vector2i(event.position).clamp(Vector2i.ZERO, Vector2i(120, 120))
+			popup_menu.popup(Rect2i(menu_pos, Vector2i.ZERO))
+
+func _on_menu_pressed(id):
+	if id == 0:
+		is_sitting = true
+		speed = 0
+		animated_sprite.play(\"Idle\")
+	elif id == 1:
+		is_sitting = false
+		current_move_anim = \"Walk right\"
+		current_move_speed = 100
+		speed = current_move_speed
+		animated_sprite.play(current_move_anim)
+	elif id == 2:
+		is_sitting = false
+		current_move_anim = \"Run right\"
+		current_move_speed = 200
+		speed = current_move_speed
+		animated_sprite.play(current_move_anim)
 "
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_7mycd"]
@@ -150,7 +284,7 @@ animations = [{
 }],
 "loop": 1,
 "name": &"Idle",
-"speed": 5.0
+"speed": 8.0
 }, {
 "frames": [{
 "duration": 1.0,
@@ -202,16 +336,33 @@ animations = [{
 [sub_resource type="CapsuleShape2D" id="CapsuleShape2D_5h11f"]
 height = 40.0
 
+[sub_resource type="LabelSettings" id="LabelSettings_h2yge"]
+font_color = Color(0.8784314, 0.8784314, 0.8784314, 1)
+outline_size = 4
+outline_color = Color(0, 0, 0, 1)
+
 [node name="Node2D" type="Node2D" unique_id=1807414751]
 position = Vector2(103, 106)
 script = SubResource("GDScript_bx8n8")
 
 [node name="AnimatedSprite2D" type="AnimatedSprite2D" parent="." unique_id=2115739462]
 sprite_frames = SubResource("SpriteFrames_5h11f")
-animation = &"Run right"
+animation = &"Idle"
 
 [node name="Area2D" type="Area2D" parent="." unique_id=1318765880]
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Area2D" unique_id=124520532]
 position = Vector2(0, 12)
 shape = SubResource("CapsuleShape2D_5h11f")
+
+[node name="PopupMenu" type="PopupMenu" parent="." unique_id=1153025909]
+
+[node name="Label" type="Label" parent="." unique_id=302117683]
+custom_minimum_size = Vector2(180, 0)
+offset_left = -101.0
+offset_top = -60.0
+offset_right = 93.0
+offset_bottom = -12.0
+label_settings = SubResource("LabelSettings_h2yge")
+horizontal_alignment = 1
+autowrap_mode = 1
