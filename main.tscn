@@ -1,3 +1,217 @@
 [gd_scene format=3 uid="uid://dtmno3cexq4ck"]
 
+[ext_resource type="Texture2D" uid="uid://dlxv7mbjeicaf" path="res://Idle_Down_Sheet.png" id="1_h2yge"]
+[ext_resource type="Texture2D" uid="uid://chuah1n1hsnet" path="res://Run_Side_Sheet.png" id="2_1bvp3"]
+[ext_resource type="Texture2D" uid="uid://bldl1763o6c3g" path="res://Walk_Side_Sheet.png" id="3_lquwl"]
+
+[sub_resource type="GDScript" id="GDScript_bx8n8"]
+resource_name = "JIBI"
+script/source = "extends Node2D
+
+var speed = 300
+var direction = Vector2(1,0)
+var screen_size = Vector2()
+var window_size = Vector2(200, 200)
+var is_dragging = false
+var drag_offset = Vector2()
+
+var idle_timer = 0.0
+var is_idling = false
+func _on_area_input(viewport, event, _shape_idx):
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			is_dragging = true
+			var mouse_pos = Vector2(DisplayServer.mouse_get_position())
+			var win_pos = Vector2(DisplayServer.window_get_position())
+			drag_offset = mouse_pos - win_pos
+	else:
+		is_dragging = false
+func maybe_idle():
+	if randf() < 0.3:
+		is_idling = true
+		idle_timer = randf_range(1.0, 3.0)
+		var r = randi() % 3
+		if r == 0:
+			animated_sprite.play(\"Idle\")
+			speed = 0
+@onready var animated_sprite = $AnimatedSprite2D
+@onready var area = $Area2D
+func _ready():
+	screen_size = Vector2(DisplayServer.screen_get_size())
+	animated_sprite.play(\"Walk right\")
+	area.input_event.connect(_on_area_input)
+func _physics_process(delta: float) -> void:
+	if is_dragging:
+		var mouse_pos = Vector2(DisplayServer.mouse_get_position())
+		var new_win_pos = mouse_pos - drag_offset
+		DisplayServer.window_set_position(Vector2i(new_win_pos))
+		return
+	
+	if is_idling:
+		idle_timer -= delta
+		if idle_timer <= 0:
+			is_idling = false
+			speed = 300
+			animated_sprite.play(\"Walk right\")
+		return
+	var window_position = Vector2(DisplayServer.window_get_position())
+	window_position += direction * speed * delta
+	print(window_position)
+	window_position.x = clamp(window_position.x, 0, screen_size.x - window_size.x)
+	window_position.y = clamp(window_position.y, 0, screen_size.y - window_size.y)
+	DisplayServer.window_set_position(Vector2i(window_position))
+	if window_position.x <= 0 or window_position.x >= screen_size.x - window_size.x:
+		direction.x *= -1
+		animated_sprite.flip_h = !animated_sprite.flip_h
+		maybe_idle()
+	if window_position.y <= 0 or window_position.y >= screen_size.y - window_size.y:
+		direction.y *= -1
+		maybe_idle()
+"
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_7mycd"]
+atlas = ExtResource("1_h2yge")
+region = Rect2(0, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_272bh"]
+atlas = ExtResource("1_h2yge")
+region = Rect2(64, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_5vw27"]
+atlas = ExtResource("1_h2yge")
+region = Rect2(128, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_kek77"]
+atlas = ExtResource("1_h2yge")
+region = Rect2(192, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_4c57u"]
+atlas = ExtResource("2_1bvp3")
+region = Rect2(0, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_efxa6"]
+atlas = ExtResource("2_1bvp3")
+region = Rect2(64, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_dg77c"]
+atlas = ExtResource("2_1bvp3")
+region = Rect2(128, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_ycdy4"]
+atlas = ExtResource("2_1bvp3")
+region = Rect2(192, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_w48qg"]
+atlas = ExtResource("2_1bvp3")
+region = Rect2(256, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_vivmo"]
+atlas = ExtResource("2_1bvp3")
+region = Rect2(320, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_2cqfq"]
+atlas = ExtResource("3_lquwl")
+region = Rect2(0, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_yaehf"]
+atlas = ExtResource("3_lquwl")
+region = Rect2(64, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_074og"]
+atlas = ExtResource("3_lquwl")
+region = Rect2(128, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_cegan"]
+atlas = ExtResource("3_lquwl")
+region = Rect2(192, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_82xsv"]
+atlas = ExtResource("3_lquwl")
+region = Rect2(256, 0, 64, 64)
+
+[sub_resource type="AtlasTexture" id="AtlasTexture_getpj"]
+atlas = ExtResource("3_lquwl")
+region = Rect2(320, 0, 64, 64)
+
+[sub_resource type="SpriteFrames" id="SpriteFrames_5h11f"]
+animations = [{
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_7mycd")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_272bh")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_5vw27")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_kek77")
+}],
+"loop": 1,
+"name": &"Idle",
+"speed": 5.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_4c57u")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_efxa6")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_dg77c")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_ycdy4")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_w48qg")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_vivmo")
+}],
+"loop": 1,
+"name": &"Run right",
+"speed": 8.0
+}, {
+"frames": [{
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_2cqfq")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_yaehf")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_074og")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_cegan")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_82xsv")
+}, {
+"duration": 1.0,
+"texture": SubResource("AtlasTexture_getpj")
+}],
+"loop": 1,
+"name": &"Walk right",
+"speed": 5.0
+}]
+
+[sub_resource type="CapsuleShape2D" id="CapsuleShape2D_5h11f"]
+height = 40.0
+
 [node name="Node2D" type="Node2D" unique_id=1807414751]
+position = Vector2(103, 106)
+script = SubResource("GDScript_bx8n8")
+
+[node name="AnimatedSprite2D" type="AnimatedSprite2D" parent="." unique_id=2115739462]
+sprite_frames = SubResource("SpriteFrames_5h11f")
+animation = &"Run right"
+
+[node name="Area2D" type="Area2D" parent="." unique_id=1318765880]
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Area2D" unique_id=124520532]
+position = Vector2(0, 12)
+shape = SubResource("CapsuleShape2D_5h11f")
