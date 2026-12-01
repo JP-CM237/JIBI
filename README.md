@@ -1,3 +1,5 @@
+Link to download app: https://jp-cm237.itch.io/jibi
+
 JIBI is a chibi version of you that is found on your laptop screen and you can place it anywhere you like 
 it is used to as a cute distraction to look at when your doing work.
 
