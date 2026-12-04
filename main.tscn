@@ -8,7 +8,6 @@
 resource_name = "JIBI"
 script/source = "extends Node2D
 
-# --- Existing Pet Variables ---
 var speed = 0
 var direction = Vector2(1, 0)
 var screen_size = Vector2()
@@ -20,10 +19,13 @@ var is_sitting = true
 var current_move_anim = \"Walk right\"
 var current_move_speed = 100
 
-# --- App Time Tracking Variables ---
 var app_timers: Dictionary = {}
 var current_app: String = \"\"
 var track_timer: float = 0.0
+var time_limit_seconds: int = 0
+var target_app_for_limit: String = \"\"
+var last_set_minutes: int = 0
+var speech_display_timer: float = 0.0
 
 var thread: Thread
 var is_checking: bool = false
@@ -35,11 +37,12 @@ var latest_running_apps: Array = []
 @onready var area = $Area2D
 @onready var popup_menu = $PopupMenu
 @onready var time_label = $Label
+@onready var speech_label = $SpeechLabel
+@onready var limit_input = $LimitInput
 
 func _ready():
 	screen_size = Vector2(DisplayServer.screen_get_size())
 	
-	# Start in Sit / Idle state immediately on load
 	is_sitting = true
 	speed = 0
 	animated_sprite.play(\"Idle\")
@@ -50,36 +53,53 @@ func _ready():
 	popup_menu.add_item(\"Sit\", 0)
 	popup_menu.add_item(\"Walk\", 1)
 	popup_menu.add_item(\"Run\", 2)
+	popup_menu.add_item(\"Set Time Limit\", 3)
+	limit_input.visible = false
+	limit_input.text_submitted.connect(_on_limit_submitted)
 	popup_menu.id_pressed.connect(_on_menu_pressed)
 	
 	area.mouse_entered.connect(func(): animated_sprite.scale = Vector2(1.3, 1.3))
 	area.mouse_exited.connect(func(): animated_sprite.scale = Vector2(1, 1))
 	
-	# Make label readable on both pure white and dark apps
 	var settings = LabelSettings.new()
-	settings.font_color = Color(0.92, 0.92, 0.92) # Soft bright grey
+	settings.font_color = Color(0.92, 0.92, 0.92)
 	settings.outline_size = 4
-	settings.outline_color = Color(0.1, 0.1, 0.1, 0.95) # Dark charcoal outline
+	settings.outline_color = Color(0.1, 0.1, 0.1, 0.95)
 	time_label.label_settings = settings
+	
+	var speech_settings = LabelSettings.new()
+	speech_settings.font_size = 11
+	speech_settings.font_color = Color(0.95, 0.95, 0.95)
+	speech_settings.outline_size = 3
+	speech_settings.outline_color = Color(0.1, 0.1, 0.1, 0.95)
+	
+	speech_label.text = \"\"
+	speech_label.visible = false
+	speech_label.label_settings = speech_settings
+	speech_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	speech_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	speech_label.position = Vector2(5, 130)
+	speech_label.size = Vector2(190, 65)
 	
 	thread = Thread.new()
 
 func _input(event: InputEvent) -> void:
-	# Stop dragging globally whenever the left mouse button is released anywhere
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		is_dragging = false
 
 func _physics_process(delta: float) -> void:
-	# 1. Tick every 1.0 second cleanly on the main thread
+	if speech_label.visible and speech_display_timer > 0.0:
+		speech_display_timer -= delta
+		if speech_display_timer <= 0.0:
+			speech_label.visible = false
+
 	track_timer += delta
 	if track_timer >= 1.0:
 		var elapsed_secs = int(track_timer)
 		track_timer -= elapsed_secs
 		process_app_time(elapsed_secs)
 
-	# 2. Dragging & Movement Logic
 	if is_dragging:
-		# Failsafe: stop dragging immediately if left mouse button is no longer held down
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			is_dragging = false
 		else:
@@ -109,33 +129,56 @@ func process_app_time(elapsed_secs: int):
 	var running_apps = latest_running_apps.duplicate()
 	thread_mutex.unlock()
 	
-	# Remove timers for any apps that were closed
 	if running_apps.size() > 0:
 		for tracked_app in app_timers.keys():
 			if not tracked_app in running_apps:
 				app_timers.erase(tracked_app)
 	
-	# Ignore the pet's own executable (\"JIBI\" or \"Godot\") once another app is focused
+	# Ignore JIBI/Godot window focus and reset active limit on app switch
 	var lower_name = active_app.to_lower()
 	if active_app != \"\" and not lower_name.contains(\"jibi\") and not lower_name.contains(\"godot\"):
+		if current_app != \"\" and active_app != current_app:
+			time_limit_seconds = 0
+			target_app_for_limit = \"\"
 		current_app = active_app
 		app_timers[current_app] = app_timers.get(current_app, 0) + elapsed_secs
 	elif active_app != \"\" and current_app == \"\":
 		current_app = active_app
 		app_timers[current_app] = app_timers.get(current_app, 0) + elapsed_secs
-	
+
 	if current_app != \"\" and app_timers.has(current_app):
-		time_label.text = \"%s\\n%s\" % [current_app, format_time(app_timers[current_app])]
+		var current_secs = app_timers[current_app]
+		time_label.text = \"%s\\n%s\" % [current_app, format_time(current_secs)]
 	
-	# Start a background query if one isn't already running
+	if time_limit_seconds > 0 and current_app == target_app_for_limit and active_app == current_app:
+		time_limit_seconds -= elapsed_secs
+		if time_limit_seconds <= 0:
+			time_limit_seconds = 0
+			target_app_for_limit = \"\"
+			trigger_sarcastic_message(current_app, last_set_minutes)
+	
 	if not is_checking:
 		if thread.is_started():
 			thread.wait_to_finish()
 		is_checking = true
 		thread.start(_fetch_windows_apps_thread)
 
+func trigger_sarcastic_message(app_name: String, mins: int):
+	var lines = [
+		\"This is the %d mins you said you wanted to use %s.\" % [mins, app_name],
+		\"Don't play with your future Lad, you gotta lock in!\",
+		\"Still on %s? Your goals aren't gonna achieve themselves.\" % app_name,
+		\"%d minutes on %s already... is this really the plan?\" % [mins, app_name],
+		\"Lock in! %s is not paying your bills.\" % app_name
+	]
+	show_speech(lines.pick_random(), 8.0)
+
+func show_speech(msg: String, duration: float = 5.0):
+	speech_label.text = msg
+	speech_label.visible = true
+	speech_display_timer = duration
+
 func _fetch_windows_apps_thread():
-	# Pure PowerShell using .NET UIAutomation (no Add-Type, no C# compilation, no quote issues)
 	var ps_raw = \"Add-Type -AssemblyName UIAutomationClient; $el = [System.Windows.Automation.AutomationElement]::FocusedElement; $pidVal = $el.Current.ProcessId; $a = (Get-Process -Id $pidVal -EA SilentlyContinue).ProcessName; $r = (Get-Process | Select-Object -ExpandProperty ProcessName -Unique) -join ','; Write-Output ($a + '|' + $r)\"
 	var encoded = Marshalls.raw_to_base64(ps_raw.to_utf16_buffer())
 	
@@ -169,7 +212,6 @@ func _exit_tree():
 	if thread and thread.is_started():
 		thread.wait_to_finish()
 
-# --- Input & Menu Functions ---
 func _on_area_input(_viewport, event, _shape_idx):
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
@@ -201,6 +243,23 @@ func _on_menu_pressed(id):
 		current_move_speed = 200
 		speed = current_move_speed
 		animated_sprite.play(current_move_anim)
+	elif id == 3:
+		limit_input.text = \"\"
+		limit_input.visible = true
+		limit_input.grab_focus()
+		
+func _on_limit_submitted(new_text: String):
+	var mins = new_text.strip_edges().to_int()
+	if mins > 0 and current_app != \"\":
+		last_set_minutes = mins
+		time_limit_seconds = mins * 60
+		target_app_for_limit = current_app
+		show_speech(\"Limit set: %dm on %s\" % [mins, current_app], 4.0)
+	else:
+		time_limit_seconds = 0
+		target_app_for_limit = \"\"
+		show_speech(\"Time limit off\", 3.0)
+	limit_input.visible = false
 "
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_7mycd"]
@@ -346,10 +405,12 @@ position = Vector2(103, 106)
 script = SubResource("GDScript_bx8n8")
 
 [node name="AnimatedSprite2D" type="AnimatedSprite2D" parent="." unique_id=2115739462]
+position = Vector2(-2, -10)
 sprite_frames = SubResource("SpriteFrames_5h11f")
 animation = &"Idle"
 
 [node name="Area2D" type="Area2D" parent="." unique_id=1318765880]
+position = Vector2(-2, -10)
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Area2D" unique_id=124520532]
 position = Vector2(0, 12)
@@ -359,10 +420,27 @@ shape = SubResource("CapsuleShape2D_5h11f")
 
 [node name="Label" type="Label" parent="." unique_id=302117683]
 custom_minimum_size = Vector2(180, 0)
-offset_left = -101.0
-offset_top = -60.0
-offset_right = 93.0
-offset_bottom = -12.0
+offset_left = -100.0
+offset_top = -82.0
+offset_right = 94.0
+offset_bottom = -34.0
 label_settings = SubResource("LabelSettings_h2yge")
 horizontal_alignment = 1
-autowrap_mode = 1
+autowrap_mode = 2
+
+[node name="SpeechLabel" type="Label" parent="." unique_id=1089111167]
+custom_maximum_size = Vector2(1000, 1000)
+offset_left = -96.0
+offset_top = 28.0
+offset_right = 91.0
+offset_bottom = 83.0
+autowrap_mode = 3
+
+[node name="LimitInput" type="LineEdit" parent="." unique_id=1472502134]
+offset_left = -32.0
+offset_top = 47.0
+offset_right = 36.5
+offset_bottom = 78.0
+placeholder_text = "mins..."
+alignment = 1
+max_length = 3
